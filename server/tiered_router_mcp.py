@@ -35,7 +35,12 @@ else:
     msvcrt = None  # type: ignore[assignment]
 
 # LM Studio runs on localhost:1234 by default (OpenAI-compatible API)
-LMSTUDIO_HOST = os.environ.get("LMSTUDIO_HOST", "http://127.0.0.1:1234")
+_RAW_LMSTUDIO_HOST = os.environ.get("LMSTUDIO_HOST", "http://127.0.0.1:1234").rstrip("/")
+LMSTUDIO_HOST = (
+    _RAW_LMSTUDIO_HOST
+    if _RAW_LMSTUDIO_HOST.startswith(("http://", "https://"))
+    else "http://127.0.0.1:1234"
+)
 DECISION_MODEL = os.environ.get("LMSTUDIO_DECISION_MODEL", "qwen/qwen3.6-35b-a3b")
 CONNECT_TIMEOUT_SEC = 4.0
 LMSTUDIO_LOCK_PATH = os.environ.get(

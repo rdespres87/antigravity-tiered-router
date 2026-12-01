@@ -410,7 +410,7 @@ class TestMCPProtocolStdio(unittest.TestCase):
         }
         init_res = self.send_and_receive(init_req)
         self.assertEqual(init_res["id"], 1)
-        self.assertEqual(init_res["result"]["serverInfo"]["name"], "antigravity-tiered-router-lmstudio")
+        self.assertEqual(init_res["result"]["serverInfo"]["name"], "antigravity-tiered-router")
 
         # 2. List tools
         tools_req = {

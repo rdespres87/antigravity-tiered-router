@@ -472,6 +472,80 @@ class TestMCPProtocolStdio(unittest.TestCase):
         self.assertEqual(esc["escalate_to"], "extra_high")
         self.assertEqual(esc["recommended_model"], "gemini-4-carbon")
 
+    def test_local_telemetry_record_and_summary(self):
+        import tempfile
+        import tiered_router_mcp
+
+        with tempfile.TemporaryDirectory() as tmp:
+            stats_path = os.path.join(tmp, "stats.jsonl")
+            summary = tiered_router_mcp._read_local_telemetry_summary(stats_path)
+            self.assertEqual(summary["total_calls"], 0)
+
+            tiered_router_mcp._record_local_telemetry(
+                "maker", "qwen3.8-27b-splash", True, 1.25, 0.0,
+                tokens_used=350, finish_reason="stop", stats_path=stats_path,
+            )
+            tiered_router_mcp._record_local_telemetry(
+                "inquisitor", "qwen/qwen3.6-35b-a3b", True, 2.75, 0.1,
+                tokens_used=500, finish_reason="length", stats_path=stats_path,
+            )
+            tiered_router_mcp._record_local_telemetry(
+                "maker", None, False, 0.5, 0.0,
+                error_code="NO_LOCAL_MODEL", stats_path=stats_path,
+            )
+
+            with open(stats_path, "a", encoding="utf-8") as fh:
+                fh.write("{bad json\n")
+                fh.write('{"role":"maker","success":true,"tokens_used":"bad","elapsed_seconds":"nan"}\n')
+
+            summary = tiered_router_mcp._read_local_telemetry_summary(stats_path)
+            self.assertEqual(summary["total_calls"], 4)
+            self.assertEqual(summary["successful_calls"], 3)
+            self.assertEqual(summary["failed_calls"], 1)
+            self.assertEqual(summary["truncated_calls"], 1)
+            self.assertEqual(summary["total_tokens_offloaded"], 850)
+            self.assertEqual(summary["by_role"]["maker"]["calls"], 3)
+            self.assertEqual(summary["by_role"]["maker"]["tokens"], 350)
+            self.assertEqual(summary["by_role"]["inquisitor"]["tokens"], 500)
+
+    def test_get_tier_status_includes_telemetry(self):
+        import tempfile
+        from unittest import mock
+        import tiered_router_mcp
+
+        with tempfile.TemporaryDirectory() as tmp:
+            stats_path = os.path.join(tmp, "stats.jsonl")
+            with mock.patch.dict(os.environ, {"TIERED_ROUTER_STATS_PATH": stats_path}):
+                with (
+                    mock.patch.object(tiered_router_mcp, "get_loaded_models", return_value=([], None)),
+                    mock.patch.object(tiered_router_mcp, "resolve_local_model", return_value=(None, "maker", None)),
+                    mock.patch.object(tiered_router_mcp, "check_lmstudio_available", return_value=(False, [])),
+                ):
+                    status = tiered_router_mcp.handle_tool_call("get_tier_status", {})
+            self.assertIn("telemetry", status)
+            self.assertEqual(status["telemetry"]["total_calls"], 0)
+
+    def test_execute_local_task_truncation_and_chunking_advisory(self):
+        import tempfile
+        from unittest import mock
+        import tiered_router_mcp
+
+        long_prompt = "\n".join(f"line {i}" for i in range(190))
+        with tempfile.TemporaryDirectory() as tmp:
+            stats_path = os.path.join(tmp, "stats.jsonl")
+            lock_path = os.path.join(tmp, "q.lock")
+            with (
+                mock.patch.dict(os.environ, {"TIERED_ROUTER_STATS_PATH": stats_path}),
+                mock.patch.object(tiered_router_mcp, "LMSTUDIO_LOCK_PATH", lock_path),
+                mock.patch.object(tiered_router_mcp, "resolve_local_model", return_value=("qwen3.8-27b-splash", "maker", None)),
+                mock.patch.object(tiered_router_mcp, "_stream_chat_completion", return_value=("partial", "", 1024, "length")),
+            ):
+                res = tiered_router_mcp.execute_local_task(prompt=long_prompt, role="maker")
+        self.assertTrue(res["success"])
+        self.assertTrue(res["truncated"])
+        self.assertIn("truncation_warning", res)
+        self.assertIn("chunking_advisory", res)
+
 
 if __name__ == "__main__":
     unittest.main()

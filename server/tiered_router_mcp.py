@@ -47,6 +47,10 @@ LMSTUDIO_LOCK_PATH = os.environ.get(
     "LMSTUDIO_LOCK_PATH",
     os.path.expanduser("~/.gemini/tmp/lmstudio_queue.lock"),
 )
+TIERED_ROUTER_STATS_PATH = os.environ.get(
+    "TIERED_ROUTER_STATS_PATH",
+    os.path.expanduser("~/.gemini/tmp/tiered_router_stats.jsonl"),
+)
 FAIL_CLOSED_ACTION = (
     "STOP: Do NOT fallback to cloud automatically. "
     "Wait/retry local execution or ask the user via ask_question before using any cloud model."
@@ -408,6 +412,125 @@ def _stream_chat_completion(
     )
 
 
+def _record_local_telemetry(
+    role: Optional[str],
+    model: Optional[str],
+    success: bool,
+    elapsed_seconds: float,
+    queue_wait_seconds: float,
+    tokens_used: int = 0,
+    finish_reason: Optional[str] = None,
+    error_code: Optional[str] = None,
+    stats_path: Optional[str] = None,
+) -> None:
+    """Append one compact JSON telemetry record to the local stats file."""
+    path = stats_path or os.environ.get("TIERED_ROUTER_STATS_PATH", TIERED_ROUTER_STATS_PATH)
+    record: Dict[str, Any] = {
+        "ts": round(time.time(), 3),
+        "role": role or "auto",
+        "model": model,
+        "success": success,
+        "elapsed_seconds": elapsed_seconds,
+        "queue_wait_seconds": queue_wait_seconds,
+        "tokens_used": tokens_used,
+        "finish_reason": finish_reason,
+        "error_code": error_code,
+    }
+    try:
+        os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+        with open(path, "a", encoding="utf-8") as fh:
+            fh.write(json.dumps(record, separators=(",", ":")) + "\n")
+    except OSError as exc:
+        log(f"Telemetry write skipped: {exc}")
+
+
+def _read_local_telemetry_summary(stats_path: Optional[str] = None) -> Dict[str, Any]:
+    """Aggregate local telemetry records into a summary dict."""
+    path = stats_path or os.environ.get("TIERED_ROUTER_STATS_PATH", TIERED_ROUTER_STATS_PATH)
+    zeroed: Dict[str, Any] = {
+        "stats_path": path,
+        "total_calls": 0,
+        "successful_calls": 0,
+        "failed_calls": 0,
+        "truncated_calls": 0,
+        "total_tokens_offloaded": 0,
+        "total_elapsed_seconds": 0.0,
+        "avg_elapsed_seconds": 0.0,
+        "by_role": {},
+    }
+    if not os.path.isfile(path):
+        return zeroed
+
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            lines = fh.readlines()
+    except OSError:
+        return zeroed
+
+    total_calls = 0
+    successful_calls = 0
+    failed_calls = 0
+    truncated_calls = 0
+    total_tokens_offloaded = 0
+    total_elapsed_seconds = 0.0
+    by_role: Dict[str, Dict[str, int]] = {}
+
+    for line in lines:
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            rec = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if not isinstance(rec, dict):
+            continue
+
+        total_calls += 1
+        success = bool(rec.get("success"))
+        try:
+            tokens = max(0, int(rec.get("tokens_used") or 0))
+        except (TypeError, ValueError):
+            tokens = 0
+        if success:
+            successful_calls += 1
+            total_tokens_offloaded += tokens
+        else:
+            failed_calls += 1
+
+        if rec.get("finish_reason") == "length":
+            truncated_calls += 1
+
+        elapsed = rec.get("elapsed_seconds")
+        if elapsed is not None:
+            try:
+                elapsed_val = float(elapsed)
+                if math.isfinite(elapsed_val) and elapsed_val >= 0.0:
+                    total_elapsed_seconds += elapsed_val
+            except (TypeError, ValueError):
+                pass
+
+        role_key = str(rec.get("role") or "auto")
+        bucket = by_role.setdefault(role_key, {"calls": 0, "successful_calls": 0, "tokens": 0})
+        bucket["calls"] += 1
+        if success:
+            bucket["successful_calls"] += 1
+            bucket["tokens"] += tokens
+
+    avg_elapsed = round(total_elapsed_seconds / total_calls, 2) if total_calls > 0 else 0.0
+    return {
+        "stats_path": path,
+        "total_calls": total_calls,
+        "successful_calls": successful_calls,
+        "failed_calls": failed_calls,
+        "truncated_calls": truncated_calls,
+        "total_tokens_offloaded": total_tokens_offloaded,
+        "total_elapsed_seconds": round(total_elapsed_seconds, 2),
+        "avg_elapsed_seconds": avg_elapsed,
+        "by_role": by_role,
+    }
+
+
 def execute_local_task(
     prompt: str,
     system_prompt: Optional[str] = None,
@@ -443,6 +566,14 @@ def execute_local_task(
             )
 
             if not target_model:
+                _record_local_telemetry(
+                    role=role or assigned_role,
+                    model=model,
+                    success=False,
+                    elapsed_seconds=round(time.monotonic() - t0, 2),
+                    queue_wait_seconds=queue_wait_sec,
+                    error_code="NO_LOCAL_MODEL",
+                )
                 return {
                     "success": False,
                     "allow_cloud_fallback": False,
@@ -534,6 +665,8 @@ def execute_local_task(
 
             elapsed = round(time.monotonic() - t_infer, 2)
             final_output = content if content else reasoning
+            truncated = finish_reason == "length"
+            prompt_lines = len(full_prompt.splitlines())
             result: Dict[str, Any] = {
                 "success": True,
                 "model_used": active_model,
@@ -544,13 +677,40 @@ def execute_local_task(
                 "has_reasoning": bool(reasoning),
                 "tokens_used": total_tokens,
                 "finish_reason": finish_reason,
+                "truncated": truncated,
             }
+            if truncated:
+                result["truncation_warning"] = (
+                    "Output truncated (finish_reason='length'). "
+                    "Split into <=150 LOC chunks or pass fast=True / reasoning_effort='none' / higher max_tokens."
+                )
+            if prompt_lines > 180:
+                result["chunking_advisory"] = (
+                    f"Large prompt ({prompt_lines} lines): prefer <=150 LOC slices per Maker call."
+                )
             if fallback_from is not None:
                 result["fallback_from"] = fallback_from
+            _record_local_telemetry(
+                role=assigned_role,
+                model=active_model,
+                success=True,
+                elapsed_seconds=elapsed,
+                queue_wait_seconds=queue_wait_sec,
+                tokens_used=total_tokens,
+                finish_reason=finish_reason,
+            )
             return result
     except LocalQueueTimeoutError as e:
         elapsed = round(time.monotonic() - t0, 2)
         log(f"execute_local_task queue timed out after {elapsed}s: {e}")
+        _record_local_telemetry(
+            role=role,
+            model=model,
+            success=False,
+            elapsed_seconds=elapsed,
+            queue_wait_seconds=elapsed,
+            error_code="QUEUE_TIMEOUT",
+        )
         return {
             "success": False,
             "allow_cloud_fallback": False,
@@ -565,6 +725,14 @@ def execute_local_task(
         elapsed = round(time.monotonic() - t0, 2)
         error_code = "LOCAL_TIMEOUT" if _is_timeout_error(e) else "LOCAL_ERROR"
         log(f"execute_local_task failed after {elapsed}s: {e}")
+        _record_local_telemetry(
+            role=role,
+            model=model,
+            success=False,
+            elapsed_seconds=elapsed,
+            queue_wait_seconds=queue_wait_sec,
+            error_code=error_code,
+        )
         return {
             "success": False,
             "allow_cloud_fallback": False,
@@ -1095,6 +1263,7 @@ def handle_tool_call(name: str, args: Dict[str, Any]) -> Any:
             "idle_timeout_sec": LOCAL_IDLE_TIMEOUT_SEC,
             "total_timeout_sec": LOCAL_TOTAL_TIMEOUT_SEC,
             "routing_engine": "local_heuristic (default 0.2ms)",
+            "telemetry": _read_local_telemetry_summary(),
             "tier_hierarchy": {
                 "low_maker": f"Qwen3.8 27B Splash ({maker_model}) - Code generation, tests, fast implementation (0 cloud tokens)",
                 "low_inquisitor": f"Qwen3.6 35B A3B ({inquisitor_model}) - Adversarial code audit, logic, edge cases (0 cloud tokens)",

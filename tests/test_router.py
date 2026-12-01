@@ -41,10 +41,10 @@ class TestTieredRouterLogic(unittest.TestCase):
 
     def test_classify_low_tier(self):
         prompts = [
-            "listar arquivos do diretório src",
-            "grep por 'PORT' no arquivo config.ts",
-            "verifique a sintaxe deste pequeno arquivo",
-            "veja se tem algum typo no comentário do README"
+            "list files in src directory",
+            "grep for 'PORT' in config.ts",
+            "check syntax of this small file",
+            "find any typo in README comment"
         ]
         for p in prompts:
             result = heuristic_classifier(p)
@@ -66,9 +66,9 @@ class TestTieredRouterLogic(unittest.TestCase):
 
     def test_classify_high_tier(self):
         prompts = [
-            "reestruturar arquitetura do sistema distribuído e auditar segurança contra race conditions",
-            "system design e redesign completo de persistência com benchmark de arquitetura",
-            "auditoria de segurança de concorrência com migração de banco e breaking changes"
+            "restructure distributed system architecture and run security audit for race condition",
+            "system design and complete redesign of persistence with benchmark architecture",
+            "security audit for concurrency deadlock with database migration and breaking changes"
         ]
         for p in prompts:
             result = heuristic_classifier(p)
@@ -410,7 +410,7 @@ class TestMCPProtocolStdio(unittest.TestCase):
         }
         init_res = self.send_and_receive(init_req)
         self.assertEqual(init_res["id"], 1)
-        self.assertEqual(init_res["result"]["serverInfo"]["name"], "antigravity-tiered-router")
+        self.assertEqual(init_res["result"]["serverInfo"]["name"], "antigravity-tiered-router-lmstudio")
 
         # 2. List tools
         tools_req = {
@@ -434,7 +434,7 @@ class TestMCPProtocolStdio(unittest.TestCase):
             "method": "tools/call",
             "params": {
                 "name": "classify_and_route_task",
-                "arguments": {"prompt": "listar os arquivos da pasta docs"}
+                "arguments": {"prompt": "list all files in the docs folder"}
             }
         }
         call_res = self.send_and_receive(call_req)

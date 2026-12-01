@@ -443,6 +443,34 @@ class TestMCPProtocolStdio(unittest.TestCase):
         data = json.loads(content_text)
         self.assertEqual(data["tier"], "low")
         self.assertEqual(data["suggested_subagent"], "task-runner-low")
+        self.assertEqual(data["recommended_model"], "gemini-4-hydrogen")
+
+    def test_four_tier_model_mapping_and_extra_high_escalation(self):
+        res_low = heuristic_classifier("list files in src directory")
+        self.assertEqual(res_low["recommended_model"], "gemini-4-hydrogen")
+        self.assertEqual(res_low["local_role"], "maker")
+
+        res_med = heuristic_classifier("implement JWT auth in user controller")
+        self.assertEqual(res_med["recommended_model"], "gemini-4-neon")
+        self.assertEqual(res_med["local_role"], "dual")
+
+        res_high = heuristic_classifier(
+            "system design and complete redesign of persistence with benchmark architecture"
+        )
+        self.assertEqual(res_high["recommended_model"], "gemini-4-neon")
+        self.assertEqual(res_high["local_role"], "inquisitor")
+
+        res_extra = heuristic_classifier(
+            "major overhaul and zero-downtime migration across multi-repo services"
+        )
+        self.assertEqual(res_extra["tier"], "extra_high")
+        self.assertEqual(res_extra["recommended_model"], "gemini-4-carbon")
+        self.assertEqual(res_extra["suggested_subagent"], "consultant-extra-high")
+
+        esc = evaluate_uncertainty("Error: unresolved deadlock", current_tier="high")
+        self.assertTrue(esc["should_escalate"])
+        self.assertEqual(esc["escalate_to"], "extra_high")
+        self.assertEqual(esc["recommended_model"], "gemini-4-carbon")
 
 
 if __name__ == "__main__":

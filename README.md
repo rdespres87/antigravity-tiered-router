@@ -21,7 +21,7 @@ Unlike traditional static proxies, it incorporates an **active runtime uncertain
 - **Zero-Token Neural Triage**: Uses Jared Palmer's native **Kev-0.8B** decision model via Ollama's `/v1/systemone` endpoint. It produces calibrated choice probabilities in a single forward pass without autoregressive token generation.
 - **Deterministic Heuristic Engine**: Sub-millisecond (0.2 ms) offline regex boundary parser acting as an instant failover if the local Ollama daemon is offline.
 - **Dual Local Engine Offloading (0 Cloud Tokens)**: Seamless dual-model cohabitation and routing in LM Studio via `execute_local_task`. Automatically routes modular code generation, unit tests, and fast implementation to **Maker (Qwen3.8 27B Splash)** with Multi-Token Prediction (MTP) and Apple Neural Engine acceleration, and routes adversarial code audits (Phase 3) and subtle logic scrutiny to **Inquisitor (Qwen3.6 35B A3B)**.
-- **Mandatory Merciless Local Audit**: Built-in quality gate running an adversarial, zero-cloud-token code audit on the local model after every feature development or bug fix before git commit, using the comprehensive 7-axis rubric (anti-god files >400 LOC, algorithmic performance, memory pre-allocation, exhaustive tests, error resilience, concurrency, and craft).
+- **Mandatory Merciless Local Audit**: Built-in quality gate running an adversarial, zero-cloud-token code audit on the local model after every feature development or bug fix before git commit, using the comprehensive 9-axis rubric (anti-god files >400 LOC, algorithmic performance, memory pre-allocation, exhaustive tests, error resilience, concurrency, craft, README sync, and timeless comments).
 - **Continuous 5-Phase Lifecycle Tracking**: Enforces deterministic transitions ($1 \rightarrow 2 \rightarrow 3 \rightarrow 4 \rightarrow 5$) with banners emitted strictly on phase transitions.
 - **Two-Stage Consent Gate (`ask_question`)**: Strictly separates local commit authorization (Gate A) from remote push authorization (Gate B) via native interactive choice dialogs.
 - **Mandatory New Project Scaffolding On-Ramp**: Strictly forbids writing domain logic or features on fresh repositories before persistent state architecture (`AGENTS.md`, `docs/agent/`) is established via `project-scaffold`.
@@ -70,13 +70,14 @@ flowchart TD
 
 ---
 
-## The 3 Operational Tiers
+## The 4 Operational Tiers (+ Dual Local LM Studio)
 
-| Tier | Assigned Model / Target | Subagent / Mechanism | Target Task Scope | Token Economy |
-| :--- | :--- | :--- | :--- | :---: |
-| **Tier 1 (Low - Dual Local)** | **Dual Local LM Studio**:<br>• **Maker**: Qwen3.8 27B Splash<br>• **Inquisitor**: Qwen3.6 35B A3B | `execute_local_task(role="maker"\|"inquisitor")` / `task-runner-low` | **Maker**: Fast code, tests, boilerplate.<br>**Inquisitor**: **Merciless local audit** (Phase 3), logic, unwraps. | **100% saved** (Local) / **~84%** (Cloud) |
-| **Tier 2 (Medium)** | Gemini 3.8 Flash (Medium) | `task-runner-medium` | Multi-file features, endpoint development, standard bug fixing, localized refactoring. | **~55% savings** |
-| **Tier 3 (High)** | Claude / Gemini 4 Argon / Gemini 3.8 Flash High | `consultant-high` / Primary | System architecture, distributed consensus, security audits, database migrations. | Baseline (Full reasoning) |
+| Tier | Cloud Model | Local LM Studio Role (0 Tokens) | Subagent / Mechanism | Target Task Scope |
+| :--- | :--- | :--- | :--- | :--- |
+| **Tier 1 (Low)** | **Gemini 4 Hydrogen** (`gemini-4-hydrogen`) | **Maker**: `qwen3.8-27b-splash` | `task-runner-low` / `execute_local_task(role="maker")` | Fast answers, read-only search, routine coding (`<=150 LOC`) |
+| **Tier 2 (Medium)** | **Gemini 4 Neon** (`gemini-4-neon`) | **Dual**: Splash `27B` + Inquisitor `35B` | `task-runner-medium` / Dual Local | Cost-controlled advanced reasoning, features, tests, analysis |
+| **Tier 3 (High)** | **Gemini 4 Neon** (`gemini-4-neon`) | **Inquisitor**: `qwen3.6-35b-a3b` | `consultant-high` / Phase 3 audit | Security, deep architecture, complex debugging |
+| **Tier 4 (Extra High)** | **Gemini 4 Carbon** (`gemini-4-carbon`) | **Inquisitor**: `qwen3.6-35b-a3b` | `consultant-extra-high` / Phase 3 audit | Major overhauls, cross-repo migrations, heaviest reasoning |
 
 ---
 
@@ -226,8 +227,8 @@ Open `http://localhost:8085` in your browser.
 
 ### Option A: Global Plugin (Recommended)
 Copy the repository into your global Antigravity customizations directory:
-- **Windows:** `%USERPROFILE%\.gemini\config\plugins\projeto-antiback`
-- **Linux / macOS:** `~/.gemini/config/plugins/projeto-antiback`
+- **Windows:** `%USERPROFILE%\.gemini\config\plugins\tiered-router`
+- **Linux / macOS:** `~/.gemini/config/plugins/tiered-router`
 
 The IDE automatically registers the MCP tools and subagent escalation rules across all workspaces.
 

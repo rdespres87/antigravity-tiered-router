@@ -1,7 +1,8 @@
 ---
 name: consultant-high
 description: Senior architectural consultant and problem solver (Tier 3: High). Resolves architectural dilemmas, audits plans, solves complex multi-system failures, and provides strategic guidance to lower tiers.
-model: qwen3.6-35b-a3b
+model: gemini-4-neon
+# Local Phase 3 audit: qwen3.6-35b-a3b via execute_local_task(role="inquisitor")
 subagent: true
 tools:
   - view_file

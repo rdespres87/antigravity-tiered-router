@@ -1,7 +1,8 @@
 ---
 name: task-runner-medium
 description: Main execution subagent (Tier 2: Medium) for implementing features, refactoring code, writing tests, and fixing bugs. Consults High tier when encountering architectural dilemmas or persistent blockers.
-model: qwen3.6-35b-a3b-uncensored-heretic-mlx
+model: gemini-4-neon
+# Local Dual LM Studio: qwen3.8-27b-splash (maker) + qwen3.6-35b-a3b (inquisitor)
 subagent: true
 tools:
   - view_file

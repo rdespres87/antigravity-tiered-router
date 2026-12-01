@@ -577,6 +577,59 @@ def execute_local_task(
         }
 
 
+TIER_MODEL_PROFILES: Dict[str, Dict[str, str]] = {
+    "low": {
+        "recommended_model": "gemini-4-hydrogen",
+        "local_role": "maker",
+        "local_model": "qwen3.8-27b-splash",
+        "suggested_subagent": "task-runner-low",
+        "savings": "85-92% (Fastest response, minimal tokens)",
+    },
+    "medium": {
+        "recommended_model": "gemini-4-neon",
+        "local_role": "dual",
+        "local_model": "qwen3.8-27b-splash+qwen3.6-35b-a3b",
+        "suggested_subagent": "task-runner-medium",
+        "savings": "50-65% (Balanced speed and reasoning)",
+    },
+    "high": {
+        "recommended_model": "gemini-4-neon",
+        "local_role": "inquisitor",
+        "local_model": "qwen3.6-35b-a3b",
+        "suggested_subagent": "consultant-high",
+        "savings": "15-30% (Cost-controlled deep architecture + local audit)",
+    },
+    "extra_high": {
+        "recommended_model": "gemini-4-carbon",
+        "local_role": "inquisitor",
+        "local_model": "qwen3.6-35b-a3b",
+        "suggested_subagent": "consultant-extra-high",
+        "savings": "0% (Maximum reasoning depth for major overhauls)",
+    },
+}
+
+_ESCALATION_CHAIN = ["low", "medium", "high", "extra_high"]
+
+
+def _build_classification_result(
+    tier: str, confidence: float, engine_used: str, reason: str
+) -> Dict[str, Any]:
+    """Builds standardized routing metadata including cloud and local model targets."""
+    normalized = tier if tier in TIER_MODEL_PROFILES else "medium"
+    profile = TIER_MODEL_PROFILES[normalized]
+    return {
+        "tier": normalized,
+        "confidence": round(confidence, 2),
+        "engine_used": engine_used,
+        "reason": reason,
+        "recommended_model": profile["recommended_model"],
+        "local_role": profile["local_role"],
+        "local_model": profile["local_model"],
+        "suggested_subagent": profile["suggested_subagent"],
+        "estimated_token_savings": profile["savings"],
+    }
+
+
 def query_lmstudio_decision(prompt: str, host: str = LMSTUDIO_HOST) -> Optional[Dict[str, Any]]:
     """
     Query LM Studio for task classification using chat completions API.
@@ -585,17 +638,18 @@ def query_lmstudio_decision(prompt: str, host: str = LMSTUDIO_HOST) -> Optional[
     """
     url = f"{host}/v1/chat/completions"
     
-    classification_prompt = f"""You are a task classifier for a tiered AI execution system. Analyze the following task and classify it into one of three tiers.
+    classification_prompt = f"""You are a task classifier for a tiered AI execution system. Analyze the following task and classify it into one of four tiers.
 
 Task: {prompt[:3000]}
 
 Classification criteria:
 - LOW: Simple, read-only, localized tasks. File viewing, grep searches, syntax checks, documentation typos, single-file minor fixes, status checks, "what is this", "list files", "find pattern".
 - MEDIUM: Standard programming tasks. Feature development, writing code, unit tests, bug fixes, refactoring, multi-file changes that are well-scoped.
-- HIGH: Complex architecture, multi-repository work, security audits, ambiguous planning, breaking changes, distributed systems, deep debugging of elusive bugs.
+- HIGH: Complex architecture, security audits, ambiguous planning, breaking changes, distributed systems, deep debugging of elusive bugs.
+- EXTRA_HIGH: Massive multi-repo overhauls, full system rewrites, formal verification, zero-downtime migrations, heaviest reasoning workloads.
 
 Respond with ONLY valid JSON, no markdown, no explanation:
-{{"tier": "low"|"medium"|"high", "confidence": 0.0-1.0, "reason": "brief explanation"}}"""
+{{"tier": "low"|"medium"|"high"|"extra_high", "confidence": 0.0-1.0, "reason": "brief explanation"}}"""
 
     payload = {
         "model": DECISION_MODEL,
@@ -636,23 +690,12 @@ Respond with ONLY valid JSON, no markdown, no explanation:
                 confidence = float(parsed.get("confidence", 0.85))
                 reason = parsed.get("reason", "Classified by LM Studio decision model.")
 
-                if tier not in ["low", "medium", "high"]:
+                if tier not in TIER_MODEL_PROFILES:
                     tier = "medium"
 
-                savings_map = {
-                    "low": "85-92% (Fastest response, minimal tokens)",
-                    "medium": "50-65% (Balanced speed and reasoning)",
-                    "high": "0% (Full reasoning depth, maximum context)"
-                }
-
-                return {
-                    "tier": tier,
-                    "confidence": round(confidence, 2),
-                    "engine_used": "lmstudio_decision",
-                    "reason": reason,
-                    "suggested_subagent": f"task-runner-{tier}" if tier != "high" else "consultant-high",
-                    "estimated_token_savings": savings_map[tier]
-                }
+                return _build_classification_result(
+                    tier, confidence, "lmstudio_decision", reason
+                )
     except Exception as e:
         log(f"LM Studio decision model skipped: {e}. Using heuristic fallback...")
 
@@ -719,7 +762,16 @@ def heuristic_classifier(prompt: str, context: Optional[Dict[str, Any]] = None) 
         r"\breadme\b", r"\bdemo\b", r"\bsetup\b"
     ]
 
+    # Extra-high complexity / major overhaul signals
+    extra_high_keywords = [
+        r"\bextra[-_ ]high\b", r"\bgros chantier\b", r"\bmajor overhaul\b",
+        r"\bfull rewrite\b", r"\bmulti[- ]repo\b", r"\bcross[- ]repo\b",
+        r"\bmassive migration\b", r"\bend[- ]to[- ]end architecture\b",
+        r"\bformal verification\b", r"\bzero[- ]downtime migration\b",
+    ]
+
     # Scoring
+    extra_high_hits = sum(1 for kw in extra_high_keywords if re.search(kw, sanitized_text))
     high_hits = sum(1 for kw in high_keywords if re.search(kw, sanitized_text))
     med_hits = sum(1 for kw in medium_keywords if re.search(kw, text))
     low_hits = sum(1 for kw in low_keywords if re.search(kw, text))
@@ -731,7 +783,11 @@ def heuristic_classifier(prompt: str, context: Optional[Dict[str, Any]] = None) 
         has_wide_scope = False
 
     # Decision logic: writing > reading; wide scope escalates
-    if high_hits >= 2 or (high_hits >= 1 and word_count > 40):
+    if extra_high_hits >= 1 or (high_hits >= 4 and (has_wide_scope or word_count > 60)):
+        tier = "extra_high"
+        confidence = min(0.97, 0.80 + (extra_high_hits * 0.08))
+        reason = "Major overhaul or extra-high reasoning workload detected."
+    elif high_hits >= 2 or (high_hits >= 1 and word_count > 40):
         tier = "high"
         confidence = min(0.95, 0.70 + (high_hits * 0.10))
         reason = f"Identified architectural or high-complexity markers ({high_hits} indicators)."
@@ -751,26 +807,7 @@ def heuristic_classifier(prompt: str, context: Optional[Dict[str, Any]] = None) 
         confidence = 0.85
         reason = "Standard development task. Routed to Medium executor for reliable delivery."
 
-    subagent_map = {
-        "low": "task-runner-low",
-        "medium": "task-runner-medium",
-        "high": "consultant-high"
-    }
-
-    savings_map = {
-        "low": "85-92% (Fastest response, minimal tokens)",
-        "medium": "50-65% (Balanced speed and reasoning)",
-        "high": "0% (Full reasoning depth, maximum context)"
-    }
-
-    return {
-        "tier": tier,
-        "confidence": round(confidence, 2),
-        "engine_used": "local_heuristic",
-        "reason": reason,
-        "suggested_subagent": subagent_map[tier],
-        "estimated_token_savings": savings_map[tier]
-    }
+    return _build_classification_result(tier, confidence, "local_heuristic", reason)
 
 
 def route_task(prompt: str, context: Optional[Dict[str, Any]] = None, use_neural: bool = False) -> Dict[str, Any]:
@@ -817,15 +854,18 @@ def evaluate_uncertainty(subagent_output: str, current_tier: str = "low") -> Dic
     has_issue = len(matched_uncertainty) > 0 or len(matched_incomplete) > 0
 
     if has_issue:
-        target_tier = "medium" if current_tier == "low" else "high"
+        idx = _ESCALATION_CHAIN.index(current_tier) if current_tier in _ESCALATION_CHAIN else 0
+        target_tier = _ESCALATION_CHAIN[min(idx + 1, len(_ESCALATION_CHAIN) - 1)]
+        target_profile = TIER_MODEL_PROFILES[target_tier]
         confidence = 0.90 if len(matched_uncertainty) >= 2 else 0.75
         return {
             "should_escalate": True,
             "current_tier": current_tier,
             "escalate_to": target_tier,
+            "recommended_model": target_profile["recommended_model"],
             "confidence_score": confidence,
             "reason": f"Detected uncertainty / failure indicators: {matched_uncertainty + matched_incomplete}. Automatically cascading to {target_tier.upper()}.",
-            "action": f"Delegate to subagent task-runner-{target_tier}" if target_tier != "high" else "Delegate to consultant-high"
+            "action": f"Delegate to subagent {target_profile['suggested_subagent']} ({target_profile['recommended_model']})"
         }
     else:
         return {
@@ -1059,7 +1099,8 @@ def handle_tool_call(name: str, args: Dict[str, Any]) -> Any:
                 "low_maker": f"Qwen3.8 27B Splash ({maker_model}) - Code generation, tests, fast implementation (0 cloud tokens)",
                 "low_inquisitor": f"Qwen3.6 35B A3B ({inquisitor_model}) - Adversarial code audit, logic, edge cases (0 cloud tokens)",
                 "medium": "Task Runner Medium (Flash) - Main feature executor, tests, refactoring",
-                "high": "Consultant High (Pro / Argon) - Strategic architect, complex edge cases"
+                "high": "Consultant High (Gemini 4 Neon) - Strategic architect, complex edge cases",
+                "extra_high": "Consultant Extra High (Gemini 4 Carbon) - Major overhauls, heaviest reasoning"
             }
         }
     else:

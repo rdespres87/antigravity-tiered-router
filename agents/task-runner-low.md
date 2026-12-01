@@ -1,7 +1,8 @@
 ---
 name: task-runner-low
 description: Lightweight local executor (Tier 1: Low) for fast, 0-cloud-token execution of mechanical tasks, standalone functions, docstrings, syntax checks, and localized fixes via LM Studio. Automatically escalates to Medium if uncertainty is detected.
-model: qwen/qwen3.6-35b-a3b
+model: gemini-4-hydrogen
+# Local fallback/offload: qwen3.8-27b-splash via execute_local_task(role="maker")
 subagent: false
 mcp_tool: execute_local_task
 ---
